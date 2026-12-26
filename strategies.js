@@ -16,22 +16,45 @@ const strategies={
  'Moving average 9/21':(c,d)=>each(c,21,(x,i)=>cross(d.e9,d.e21,i)),
  'MACD 12/26/9':(c,d)=>each(c,35,(x,i)=>cross(d.macd,d.macdSignal,i)),
  'RSI 14 reversal':(c,d)=>each(c,15,(x,i)=>d.rsi[i]>30&&d.rsi[i-1]<=30?1:d.rsi[i]<70&&d.rsi[i-1]>=70?-1:0),
- 'Bollinger mean reversion':(c,d)=>each(c,20,(x,i)=>{const w=d.close.slice(i-19,i+1),m=w.reduce((a,b)=>a+b)/20,s=2*Math.sqrt(w.reduce((a,b)=>a+(b-m)**2,0)/20);return x.close<m-s?1:x.close>m+s?-1:0})
+ 'Bollinger mean reversion':(c,d)=>each(c,20,(x,i)=>{const w=d.close.slice(i-19,i+1),m=w.reduce((a,b)=>a+b)/20,s=2*Math.sqrt(w.reduce((a,b)=>a+(b-m)**2,0)/20);return x.close<m-s?1:x.close>m+s?-1:0}),
+ // Last opposite candle before a strong move, entered when price first comes back to it.
+ 'ICT order block':(c,d)=>each(c,50,(x,i)=>{for(let j=i-3;j>i-20;j--){const o=c[j],n=c[j+2],mid=c.slice(j+3,i);
+  if(o.close<o.open&&n.close-o.high>d.atr[j]&&mid.every(k=>k.low>o.high)&&x.low<=o.high&&x.close>o.high&&x.close>x.open)return 1;
+  if(o.close>o.open&&o.low-n.close>d.atr[j]&&mid.every(k=>k.high<o.low)&&x.high>=o.low&&x.close<o.low&&x.close<x.open)return -1}return 0}),
+ 'ICT optimal trade entry 62–79%':(c,d)=>each(c,50,(x,i)=>{const w=c.slice(i-30,i),H=hi(w,0,30),L=lo(w,0,30),r=H-L,up=w.findIndex(k=>k.low===L)<w.findIndex(k=>k.high===H);
+  return up&&d.e50[i]>d.e50[i-10]&&x.low<=H-.62*r&&x.low>=H-.79*r&&x.close>x.open?1:!up&&d.e50[i]<d.e50[i-10]&&x.high>=L+.62*r&&x.high<=L+.79*r&&x.close<x.open?-1:0}),
+ // Liquidity sweep during London (07-10 UTC) or New York (12-15 UTC) only. Intraday candles up to 1h.
+ 'ICT kill zone sweep':c=>each(c,21,(x,i)=>{const t=new Date(x.time),h=t.getUTCHours();if(t-new Date(c[i-1].time)>36e5||!(h>=7&&h<10||h>=12&&h<15))return 0;const L=lo(c,i-20,i),H=hi(c,i-20,i);return x.low<L&&x.close>L?1:x.high>H&&x.close<H?-1:0}),
+ 'Price action pin bar':(c,d)=>each(c,50,(x,i)=>{const r=x.high-x.low,low=Math.min(x.open,x.close)-x.low,up=x.high-Math.max(x.open,x.close);return r>d.atr[i]*.8&&low>r*.6&&d.e20[i]>d.e50[i]?1:r>d.atr[i]*.8&&up>r*.6&&d.e20[i]<d.e50[i]?-1:0}),
+ 'Price action inside bar breakout':(c,d)=>each(c,50,(x,i)=>{const m=c[i-2],n=c[i-1];if(!(n.high<m.high&&n.low>m.low))return 0;return x.close>m.high&&d.e20[i]>d.e50[i]?1:x.close<m.low&&d.e20[i]<d.e50[i]?-1:0}),
+ 'Price action break and retest':c=>each(c,35,(x,i)=>{const H=hi(c,i-30,i-8),L=lo(c,i-30,i-8),w=c.slice(i-8,i);return w.some(k=>k.close>H)&&x.low<=H&&x.close>H&&x.close>x.open?1:w.some(k=>k.close<L)&&x.high>=L&&x.close<L&&x.close<x.open?-1:0}),
+ 'Support and resistance bounce':(c,d)=>each(c,55,(x,i)=>{const S=lo(c,i-50,i-3),R=hi(c,i-50,i-3),z=d.atr[i]*.3;return Math.abs(x.low-S)<=z&&x.close>S+z&&x.close>x.open?1:Math.abs(x.high-R)<=z&&x.close<R-z&&x.close<x.open?-1:0}),
+ 'Turtle breakout 55':c=>each(c,56,(x,i)=>x.close>hi(c,i-55,i)&&c[i-1].close<=hi(c,i-56,i-1)?1:x.close<lo(c,i-55,i)&&c[i-1].close>=lo(c,i-56,i-1)?-1:0),
+ 'RSI 2 trend pullback':(c,d)=>{const r=rsi(d.close,2);return each(c,200,(x,i)=>x.close>d.e200[i]&&r[i]<10?1:x.close<d.e200[i]&&r[i]>90?-1:0)}
 };
 
-const STOP=1.5,REWARD=1.5; // stop = 1.5 ATR, target = 1.5 x the stop
-function backtest(c,d,sig,from,to,fee){const R=[];for(let i=from;i<to;i++){const s=sig[i];if(!s)continue;const e=c[i].close,risk=STOP*d.atr[i];if(!risk)continue;for(let j=i+1;j<to;j++){const stop=s>0?c[j].low<=e-risk:c[j].high>=e+risk,win=s>0?c[j].high>=e+risk*REWARD:c[j].low<=e-risk*REWARD;if(stop||win){R.push((stop?-1:REWARD)-fee/100*e/risk);i=j;break}}}
- const n=R.length,total=R.reduce((a,b)=>a+b,0);return{trades:n,wins:R.filter(x=>x>0).length,winRate:n?Math.round(100*R.filter(x=>x>0).length/n):0,avgR:n?+(total/n).toFixed(2):0}}
+const STOP=1.5; // stop = 1.5 ATR
+const TARGETS=[0.5,1,1.5]; // target as a multiple of the stop. Never below 0.5: tiny targets fake a high win rate.
+const WIN_GOAL=80,MIN_PAST=14,MIN_RECENT=6;
+function backtest(c,d,sig,from,to,fee,reward){const R=[];for(let i=from;i<to;i++){const s=sig[i];if(!s)continue;const e=c[i].close,risk=STOP*d.atr[i];if(!risk)continue;for(let j=i+1;j<to;j++){const stop=s>0?c[j].low<=e-risk:c[j].high>=e+risk,win=s>0?c[j].high>=e+risk*reward:c[j].low<=e-risk*reward;if(stop||win){R.push((stop?-1:reward)-fee/100*e/risk);i=j;break}}}
+ const n=R.length,wins=R.filter(x=>x>0).length,total=R.reduce((a,b)=>a+b,0);return{trades:n,wins,winRate:n?Math.floor(100*wins/n):0,avgR:n?+(total/n).toFixed(2):0}}
 
-function analyse(c,fee){const close=c.map(x=>x.close),m12=ema(close,12),m26=ema(close,26),macd=m12.map((v,i)=>v-m26[i]);
+function analyse(c,fee=0){const close=c.map(x=>x.close),m12=ema(close,12),m26=ema(close,26),macd=m12.map((v,i)=>v-m26[i]);
  const d={close,atr:atr(c),rsi:rsi(close),e9:ema(close,9),e20:ema(close,20),e21:ema(close,21),e50:ema(close,50),e200:ema(close,200),macd,macdSignal:ema(macd,9)};
  const last=c.length-1,split=Math.floor(c.length*.7);
- const list=Object.entries(strategies).map(([name,fn])=>{const sig=fn(c,d),all=backtest(c,d,sig,50,c.length,fee),past=backtest(c,d,sig,50,split,fee),recent=backtest(c,d,sig,split,c.length,fee);let i=last;while(i>last-3&&!sig[i])i--;
-  return{name,...all,recent,state:i>last-3?sig[i]:0,proven:all.trades>=10&&recent.trades>=3&&past.avgR>0&&recent.avgR>0}});
- const buys=list.filter(x=>x.state==1),sells=list.filter(x=>x.state==-1),side=buys.length>sells.length?1:sells.length>buys.length?-1:0;
- const backers=(side>0?buys:side<0?sells:[]),proven=backers.filter(x=>x.proven),ok=backers.length>=3&&proven.length>=2;
- const action=ok?(side>0?'BUY':'SELL'):'WAIT';
- const why=ok?`${backers.length} strategies point the same way and ${proven.length} of them made money in both test periods.`:backers.length?`${side>0?'Buy':'Sell'} signals exist, but the setup needs 3 fresh strategy signals and 2 proven backers.`:'No clear fresh setup. Staying out is a position too.';
- const price=close[last],risk=STOP*d.atr[last],best=proven.sort((a,b)=>b.avgR-a.avgR)[0];
- return{action,why,price,buys:buys.length,sells:sells.length,best:ok?best:null,plan:ok?{entry:price,stop:price-side*risk,tp1:price+side*risk,tp2:price+side*risk*REWARD}:null,rsi:d.rsi[last],atr:d.atr[last],trend:d.e20[last]>d.e50[last]&&price>d.e200[last]?'Up':d.e20[last]<d.e50[last]&&price<d.e200[last]?'Down':'Mixed',ema:{20:d.e20.slice(-90),50:d.e50.slice(-90),200:d.e200.slice(-90)},list}}
+ // Signals only count on a finished candle. A candle still forming can change its mind.
+ const step=new Date(c[last].time)-new Date(c[last-1].time),closed=Date.now()<+new Date(c[last].time)+step?last-1:last;
+ const good=r=>r.winRate>=WIN_GOAL&&r.avgR>0;
+ const list=Object.entries(strategies).map(([name,fn])=>{const sig=fn(c,d);
+  // The target is chosen on the older 70% only, then checked on the newer 30%.
+  const tries=TARGETS.map(reward=>({reward,past:backtest(c,d,sig,50,split,fee,reward)})).sort((a,b)=>good(b.past)-good(a.past)||b.past.avgR-a.past.avgR);
+  const {reward,past}=tries[0],recent=backtest(c,d,sig,split,c.length,fee,reward),all=backtest(c,d,sig,50,c.length,fee,reward);
+  return{name,...all,reward,recent,state:sig[closed],proven:past.trades>=MIN_PAST&&recent.trades>=MIN_RECENT&&good(past)&&good(recent)}});
+ const buys=list.filter(x=>x.state==1),sells=list.filter(x=>x.state==-1);
+ const pb=buys.filter(x=>x.proven),ps=sells.filter(x=>x.proven),side=pb.length&&!ps.length?1:ps.length&&!pb.length?-1:0;
+ const proven=(side>0?pb:side<0?ps:[]).sort((a,b)=>b.avgR-a.avgR),best=proven[0]||null;
+ const action=side>0?'BUY':side<0?'SELL':'WAIT',count=list.filter(x=>x.proven).length;
+ const why=best?`${best.name} just signalled and passed the ${WIN_GOAL}% test in both periods.`:pb.length&&ps.length?'Proven strategies disagree, so stay out.':count?`${count} strategies pass the ${WIN_GOAL}% test here, but none has a fresh signal.`:`No strategy passes the ${WIN_GOAL}% test on this market and timeframe right now.`;
+ const price=close[last],risk=STOP*d.atr[last],target=best&&price+side*risk*best.reward;
+ return{action,why,price,buys:buys.length,sells:sells.length,best,plan:best?{entry:price,stop:price-side*risk,tp1:target,tp2:target,reward:best.reward}:null,rsi:d.rsi[last],atr:d.atr[last],trend:d.e20[last]>d.e50[last]&&price>d.e200[last]?'Up':d.e20[last]<d.e50[last]&&price<d.e200[last]?'Down':'Mixed',ema:{20:d.e20.slice(-90),50:d.e50.slice(-90),200:d.e200.slice(-90)},list}}
 module.exports={analyse};

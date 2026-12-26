@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: signal-desk
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_USERNAME
+        value: David
+      - key: APP_PASSWORD
+        generateValue: true

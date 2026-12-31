@@ -57,3 +57,16 @@ For Render:
 render.yaml configures `NODE_ENV` and `APP_USERNAME` and asks Render to generate
 `APP_PASSWORD`. If you prefer to enter a password manually, replace the
 `generateValue: true` entry for APP_PASSWORD in Render's environment settings.
+
+SIGNAL ALERTS
+Sign in, tap "Enable signal alerts" and allow notifications. Alerts cover 15m,
+1h, 4h and 1d. They arrive while the dashboard is open in a browser tab; a
+closed browser receives nothing. Render's free service can also sleep when idle,
+which stops scanning. On iPhone, system notifications need the site added to the
+Home Screen and may still not work; the on-page card and beep are the fallback.
+
+STRATEGY FILTER
+A strategy qualifies only if it made money after estimated fees in both the older
+and newer part of the history, over enough trades. This lowers false "proven"
+labels but cannot predict the next trade. Run `npm run report` to see which
+strategies pass on real data.

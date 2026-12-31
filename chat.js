@@ -1,11 +1,4 @@
-const TIMEFRAME_MS = {
-  '1m': 60_000,
-  '5m': 300_000,
-  '15m': 900_000,
-  '1h': 3_600_000,
-  '4h': 14_400_000,
-  '1d': 86_400_000
-};
+const { TIMEFRAME_MS } = require('./signals');
 
 const formatPrice = value => Number(value).toLocaleString('en-US', {
   minimumFractionDigits: 2,
@@ -33,12 +26,12 @@ function explain(message) {
     return 'The strategy table shows historical candle-based tests with a simple ATR stop/target model. Fees are estimated, and the results do not model slippage or guarantee future performance. A “proven” label is only this app’s historical filter.';
   }
   if (/\b(stop|target|take profit)\b/.test(text)) {
-    return 'The example trade plan uses a 1.5 ATR stop and a target 1.5 times that stop distance away. A WAIT signal has no confirmed plan. These are educational calculations, not personalized advice.';
+    return 'The example trade plan uses a 1.5 ATR stop and a target 1, 1.5 or 2 times that stop distance away, depending on the strategy. A WAIT signal has no confirmed plan. These are educational calculations, not personalized advice.';
   }
   return null;
 }
 
-function registerChat(io, candles, analyse) {
+function registerChat(io, getSignal) {
   io.on('connection', socket => {
     let windowStarted = Date.now();
     let requestCount = 0;
@@ -63,10 +56,7 @@ function registerChat(io, candles, analyse) {
       const symbol = typeof payload?.symbol === 'string' ? payload.symbol.slice(0, 12) : 'BTCUSDT';
       const timeframe = TIMEFRAME_MS[payload?.timeframe] ? payload.timeframe : '1h';
       try {
-        const history = await candles(symbol, timeframe);
-        const closed = history.filter(candle => candle.time + TIMEFRAME_MS[timeframe] <= Date.now());
-        if (closed.length < 220) throw new Error('There is not enough candle history to summarize this market.');
-        const result = analyse(closed, symbol.endsWith('USDT') ? 0.2 : 0.03);
+        const { signal: result } = await getSignal(symbol, timeframe);
         const signal = result.action === 'WAIT'
           ? `The current signal is WAIT. ${result.why}`
           : `The current signal is ${result.action}. ${result.why}`;

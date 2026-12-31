@@ -34,27 +34,30 @@ const strategies={
 };
 
 const STOP=1.5; // stop = 1.5 ATR
-const TARGETS=[0.5,1,1.5]; // target as a multiple of the stop. Never below 0.5: tiny targets fake a high win rate.
-const WIN_GOAL=80,MIN_PAST=14,MIN_RECENT=6;
+// Targets are a multiple of the stop. Nothing below 1: a small target wins often by chance and still loses money.
+const TARGETS=[1,1.5,2];
+// A strategy must make money after fees in BOTH periods, with enough trades that luck is an unlikely explanation.
+const MIN_PAST=30,MIN_RECENT=12,MIN_SCORE=3;
 function backtest(c,d,sig,from,to,fee,reward){const R=[];for(let i=from;i<to;i++){const s=sig[i];if(!s)continue;const e=c[i].close,risk=STOP*d.atr[i];if(!risk)continue;for(let j=i+1;j<to;j++){const stop=s>0?c[j].low<=e-risk:c[j].high>=e+risk,win=s>0?c[j].high>=e+risk*reward:c[j].low<=e-risk*reward;if(stop||win){R.push((stop?-1:reward)-fee/100*e/risk);i=j;break}}}
- const n=R.length,wins=R.filter(x=>x>0).length,total=R.reduce((a,b)=>a+b,0);return{trades:n,wins,winRate:n?Math.floor(100*wins/n):0,avgR:n?+(total/n).toFixed(2):0}}
+ const n=R.length,wins=R.filter(x=>x>0).length,mean=n?R.reduce((a,b)=>a+b,0)/n:0,sd=n>1?Math.sqrt(R.reduce((a,x)=>a+(x-mean)**2,0)/(n-1)):0;
+ // score = how many standard errors the average result sits above zero (a t-statistic).
+ return{trades:n,wins,winRate:n?Math.floor(100*wins/n):0,avgR:+mean.toFixed(2),score:sd?+(mean/(sd/Math.sqrt(n))).toFixed(2):0}}
 
 function analyse(c,fee=0){const close=c.map(x=>x.close),m12=ema(close,12),m26=ema(close,26),macd=m12.map((v,i)=>v-m26[i]);
  const d={close,atr:atr(c),rsi:rsi(close),e9:ema(close,9),e20:ema(close,20),e21:ema(close,21),e50:ema(close,50),e200:ema(close,200),macd,macdSignal:ema(macd,9)};
  const last=c.length-1,split=Math.floor(c.length*.7);
- // Signals only count on a finished candle. A candle still forming can change its mind.
- const step=new Date(c[last].time)-new Date(c[last-1].time),closed=Date.now()<+new Date(c[last].time)+step?last-1:last;
- const good=r=>r.winRate>=WIN_GOAL&&r.avgR>0;
+ // Callers must pass finished candles only, so the newest one is the signal candle.
+ const closed=last;
  const list=Object.entries(strategies).map(([name,fn])=>{const sig=fn(c,d);
   // The target is chosen on the older 70% only, then checked on the newer 30%.
-  const tries=TARGETS.map(reward=>({reward,past:backtest(c,d,sig,50,split,fee,reward)})).sort((a,b)=>good(b.past)-good(a.past)||b.past.avgR-a.past.avgR);
+  const tries=TARGETS.map(reward=>({reward,past:backtest(c,d,sig,50,split,fee,reward)})).sort((a,b)=>b.past.score-a.past.score);
   const {reward,past}=tries[0],recent=backtest(c,d,sig,split,c.length,fee,reward),all=backtest(c,d,sig,50,c.length,fee,reward);
-  return{name,...all,reward,recent,state:sig[closed],proven:past.trades>=MIN_PAST&&recent.trades>=MIN_RECENT&&good(past)&&good(recent)}});
+  return{name,...all,reward,recent,state:sig[closed],proven:past.trades>=MIN_PAST&&recent.trades>=MIN_RECENT&&past.avgR>0&&recent.avgR>0&&all.score>=MIN_SCORE}});
  const buys=list.filter(x=>x.state==1),sells=list.filter(x=>x.state==-1);
  const pb=buys.filter(x=>x.proven),ps=sells.filter(x=>x.proven),side=pb.length&&!ps.length?1:ps.length&&!pb.length?-1:0;
  const proven=(side>0?pb:side<0?ps:[]).sort((a,b)=>b.avgR-a.avgR),best=proven[0]||null;
  const action=side>0?'BUY':side<0?'SELL':'WAIT',count=list.filter(x=>x.proven).length;
- const why=best?`${best.name} just signalled and passed the ${WIN_GOAL}% test in both periods.`:pb.length&&ps.length?'Proven strategies disagree, so stay out.':count?`${count} strategies pass the ${WIN_GOAL}% test here, but none has a fresh signal.`:`No strategy passes the ${WIN_GOAL}% test on this market and timeframe right now.`;
+ const why=best?`${best.name} just signalled. Past test: won ${best.winRate}% of ${best.trades} trades, average ${best.avgR}R after estimated fees. This is history, not a probability for this trade.`:pb.length&&ps.length?'Qualified strategies disagree, so stay out.':count?`${count} ${count===1?'strategy passes':'strategies pass'} the profit test here, but none has a fresh signal.`:'No strategy passes the profit test on this market and timeframe right now.';
  const price=close[last],risk=STOP*d.atr[last],target=best&&price+side*risk*best.reward;
  return{action,why,price,buys:buys.length,sells:sells.length,best,plan:best?{entry:price,stop:price-side*risk,tp1:target,tp2:target,reward:best.reward}:null,rsi:d.rsi[last],atr:d.atr[last],trend:d.e20[last]>d.e50[last]&&price>d.e200[last]?'Up':d.e20[last]<d.e50[last]&&price<d.e200[last]?'Down':'Mixed',ema:{20:d.e20.slice(-90),50:d.e50.slice(-90),200:d.e200.slice(-90)},list}}
 module.exports={analyse};

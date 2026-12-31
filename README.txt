@@ -59,11 +59,21 @@ render.yaml configures `NODE_ENV` and `APP_USERNAME` and asks Render to generate
 `generateValue: true` entry for APP_PASSWORD in Render's environment settings.
 
 SIGNAL ALERTS
-Sign in, tap "Enable signal alerts" and allow notifications. Alerts cover 15m,
-1h, 4h and 1d. They arrive while the dashboard is open in a browser tab; a
-closed browser receives nothing. Render's free service can also sleep when idle,
-which stops scanning. On iPhone, system notifications need the site added to the
-Home Screen and may still not work; the on-page card and beep are the fallback.
+Sign in, tap "Enable signal alerts" and allow notifications. Tap the button to
+send a test, then close the app; it arrives after about 15 seconds. Alerts cover
+15m, 1h, 4h and 1d and reach you with the app closed. The server must be running.
+
+- iPhone (iOS 16.4+): in Safari use Share > Add to Home Screen, open the app
+  from that icon, then enable alerts.
+- Push keys: run `npx web-push generate-vapid-keys` once and set
+  VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT (mailto:you@domain)
+  in Render's Environment page.
+- Render free sleeps when idle. Have an uptime monitor request /health every
+  10 minutes, or use a paid instance.
+- Devices are saved in subscriptions.json. Render's free disk is erased on
+  restart, so open the app once afterwards, or use a persistent disk and set
+  DATA_DIR to it.
+- Never upload .vapid.json or subscriptions.json to GitHub.
 
 STRATEGY FILTER
 A strategy qualifies only if it made money after estimated fees in both the older

@@ -1,4 +1,4 @@
-// Signal alerts: a button to switch them on, a phone/desktop notification, a beep and an on-page card.
+// Signal alerts: a button to switch them on, push notification setup, a beep and an on-page card.
 (()=>{
   const supported='Notification' in window&&'serviceWorker' in navigator;
   const registration=supported?navigator.serviceWorker.register('/sw.js').catch(()=>null):null;
@@ -13,19 +13,30 @@
   button.style.cssText='border:0;border-radius:999px;background:#d7b66d;color:#080b12;font:700 13px system-ui;padding:11px 16px;cursor:pointer';
   box.append(button);document.body.append(box);
 
-  const label=()=>{button.textContent=!supported?'Alerts: on this page only':Notification.permission==='granted'?'Signal alerts ON (tap to test)':Notification.permission==='denied'?'Alerts blocked in browser settings':'Enable signal alerts'};
+  let endpoint=null; // set once the server can push to this device
+  const label=()=>{button.textContent=!supported?'Alerts: on this page only':Notification.permission==='denied'?'Alerts blocked in browser settings':endpoint?'Push alerts ON (tap to test)':'Enable signal alerts'};
+  const post=async(url,data)=>{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!r.ok)throw Error('Server refused ('+r.status+'). Sign in again.')};
+  async function subscribe(){
+    if(!supported||!('PushManager' in window)||Notification.permission!=='granted')return;
+    await registration;
+    const reg=await navigator.serviceWorker.ready;
+    const {key}=await (await fetch('/api/push/key')).json();
+    const bytes=Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+    let sub=await reg.pushManager.getSubscription();
+    // A subscription made with old server keys no longer works, so replace it.
+    if(sub&&new Uint8Array(sub.options.applicationServerKey).join()!==bytes.join()){await sub.unsubscribe();sub=null}
+    sub=sub||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});
+    await post('/api/push/subscribe',sub);
+    endpoint=sub.endpoint;label();
+  }
   label();
+  // Re-register on every visit, in case the server restarted and forgot this device.
+  subscribe().catch(e=>console.warn('Push setup failed:',e.message));
 
   function beep(){
     if(!audio)return;
     const o=audio.createOscillator(),g=audio.createGain();
     o.frequency.value=880;g.gain.value=.08;o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+.3);
-  }
-  async function notify(title,body,tag){
-    if(!supported||Notification.permission!=='granted')return;
-    const reg=await registration;
-    if(reg){await navigator.serviceWorker.ready;reg.showNotification(title,{body,tag})}
-    else try{new Notification(title,{body,tag})}catch(e){}
   }
   function card(title,body){
     const el=document.createElement('div');
@@ -39,9 +50,12 @@
   button.onclick=async()=>{
     // Browsers only allow sound and permission prompts after a tap.
     try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();await audio.resume()}catch(e){}
-    if(supported&&Notification.permission==='default')await Notification.requestPermission();
-    label();beep();
-    notify('Signal Desk','Alerts are working. Keep this page open.','test');
+    try{
+      if(supported&&Notification.permission==='default')await Notification.requestPermission();
+      await subscribe();label();beep();
+      if(endpoint){await post('/api/push/test',{endpoint});card('Test sent','Close the app now. A notification should arrive in about 15 seconds.')}
+      else card('Push not available','On iPhone, add this site to the Home Screen and open it from there.');
+    }catch(e){card('Alerts not enabled',e.message)}
   };
 
   const price=v=>Number(v).toLocaleString('en-US',{maximumFractionDigits:v>=100?2:5});
@@ -51,7 +65,7 @@
       seen.add(a.id);store.set('sdSeen',[...seen].slice(-200).join(','));
       const title=`${a.action} ${a.symbol} (${a.timeframe})`;
       const body=`Entry ${price(a.entry)} | Stop ${price(a.stop)} | Target ${price(a.target)}\n${a.strategy}\nPast test: ${a.winRate}% wins, ${a.trades} trades. Not a guarantee.`;
-      card(title,body);beep();notify(title,body,a.id);
+      card(title,body);beep(); // the phone notification comes from the server
     });
   }
   if(window.io)connect();
